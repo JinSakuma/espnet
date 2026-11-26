@@ -530,11 +530,6 @@ class ResidualVectorQuantization(nn.Module):
                 all_indices.append(indices)
                 all_losses.append(loss)
 
-            if self.training:
-                # Solving subtle bug with STE and RVQ
-                # For more, https://github.com/facebookresearch/encodec/issues/25
-                quantized_out = x + (quantized_out - x).detach()
-
             out_losses, out_indices = map(torch.stack, (all_losses, all_indices))
             return quantized_out, out_indices, out_losses
         else:
@@ -561,11 +556,6 @@ class ResidualVectorQuantization(nn.Module):
                 all_indices.append(indices)
                 all_commit_losses.append(commit_loss)
                 all_quant_losses.append(quant_loss)
-
-            if self.training:
-                # Solving subtle bug with STE and RVQ
-                # For more, https://github.com/facebookresearch/encodec/issues/25
-                quantized_out = x + (quantized_out - x).detach()
 
             out_commit_losses, out_quant_losses, out_indices = map(
                 torch.stack, (all_commit_losses, all_quant_losses, all_indices)
