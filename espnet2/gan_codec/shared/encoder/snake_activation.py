@@ -16,11 +16,18 @@ def snake(x, alpha):
 
 
 class Snake1d(nn.Module):
-    def __init__(self):
+    def __init__(self, trainable_alpha: bool = True):
         super().__init__()
-        self.alpha = nn.Parameter(torch.ones(1, 1, 1))
+        self._frozen_alpha = not trainable_alpha
+        if trainable_alpha:
+            self.alpha = nn.Parameter(torch.ones(1, 1, 1))
+        else:
+            self.register_buffer("alpha", torch.ones(1, 1, 1), persistent=False)
 
     def forward(self, x):
         channels = x.shape[1]
+        if self._frozen_alpha:
+            alpha = self.alpha.to(device=x.device, dtype=x.dtype)
+            return snake(x, alpha.repeat(1, channels, 1)).to(x.dtype)
         alpha_repeat = self.alpha.repeat(1, channels, 1)
         return snake(x, alpha_repeat)

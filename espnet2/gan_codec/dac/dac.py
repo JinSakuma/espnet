@@ -597,9 +597,15 @@ class DACGenerator(CodecInferenceMixin, nn.Module):
         bw = self.target_bandwidths[random.randint(0, max_idx)]
 
         # Forward quantizer
-        quantized, _, _, commit_loss, quantization_loss = self.quantizer(
+        quantized, _, _, commit_loss, *quantization_losses = self.quantizer(
             encoder_out, self.frame_rate, bw
         )
+        if quantization_losses:
+            quantization_loss = quantization_losses[0]
+        else:
+            quantization_loss = F.l1_loss(encoder_out, quantized.detach()) + F.mse_loss(
+                encoder_out, quantized.detach()
+            )
 
         resyn_audio = self.decoder(quantized)
 

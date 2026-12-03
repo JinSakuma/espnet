@@ -10,6 +10,7 @@ from unittest.mock import patch
 import pytest
 import torch
 
+from espnet2.gan_codec.wavervq.wavervq_dac import WaveRVQDAC
 from espnet2.gan_codec.wavervq.wavervq_encodec import WaveRVQEncodec
 from espnet2.gan_codec.wavervq.wavervq_lrac import WaveRVQLRACConvBaseline
 from test.espnet2.gan_codec.test_lrac import lrac_args
@@ -27,12 +28,16 @@ def make_variant(kind, shared=True, **kwargs):
         params["generator_params"]["param_share"] = shared
         params["sample_rate"] = 120
         cls = WaveRVQEncodec
+        if kind.startswith("dac"):
+            cls = WaveRVQDAC
+            params["generator_params"]["quantizer_dropout"] = kind == "dac_dropout"
     params["sampling_rate"] = params.pop("sample_rate")
     with ExitStack() as stack:
         for target in (
             "soundstream.soundstream.SoundStreamDiscriminator",
             "wavervq.wavervq_soundstream.SoundStreamDiscriminator",
             "wavervq.wavervq_encodec.EncodecDiscriminator",
+            "wavervq.wavervq_dac.DACDiscriminator",
         ):
             stack.enter_context(
                 patch("espnet2.gan_codec." + target, RecordingDiscriminator)
@@ -40,7 +45,7 @@ def make_variant(kind, shared=True, **kwargs):
         return cls(**params, use_mel_loss=False, **kwargs)
 
 
-@pytest.mark.parametrize("kind", ["encodec", "lrac"])
+@pytest.mark.parametrize("kind", ["encodec", "lrac", "dac", "dac_dropout"])
 @pytest.mark.parametrize("shared", [False, True])
 def test_variant_training_checkpoint_and_tokens(kind, shared):
     torch.set_num_threads(1)
