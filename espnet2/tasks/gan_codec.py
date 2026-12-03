@@ -18,6 +18,8 @@ from espnet2.gan_codec.funcodec.funcodec import FunCodec
 from espnet2.gan_codec.lrac.encodec import LRACEncodec
 from espnet2.gan_codec.lrac.lrac import LRACConvBaseline
 from espnet2.gan_codec.soundstream.soundstream import SoundStream
+from espnet2.gan_codec.wavervq.wavervq_encodec import WaveRVQEncodec
+from espnet2.gan_codec.wavervq.wavervq_lrac import WaveRVQLRACConvBaseline
 from espnet2.gan_codec.wavervq.wavervq_soundstream import WaveRVQSoundStream
 from espnet2.tasks.abs_task import AbsTask, optim_classes
 from espnet2.train.class_choices import ClassChoices
@@ -35,6 +37,8 @@ codec_choices = ClassChoices(
         lrac=LRACConvBaseline,
         lrac_encodec=LRACEncodec,
         wavervq_soundstream=WaveRVQSoundStream,
+        wavervq_encodec=WaveRVQEncodec,
+        wavervq_lrac=WaveRVQLRACConvBaseline,
         encodec=Encodec,
         dac=DAC,
         funcodec=FunCodec,

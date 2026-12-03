@@ -1,0 +1,123 @@
+# WaveRVQ settings ported from feature/wavervq-upstream-ready.
+codec: wavervq_encodec
+codec_conf:
+  sampling_rate: 24000
+  generator_params:
+    hidden_dim: 512
+    encdec_channels: 1
+    encdec_n_filters: 32
+    encdec_n_residual_layers: 3
+    encdec_ratios: [8, 5, 4, 2]
+    encdec_activation: ELU
+    encdec_activation_params:
+      alpha: 1.0
+    encdec_norm: weight_norm
+    encdec_kernel_size: 7
+    encdec_residual_kernel_size: 7
+    encdec_last_kernel_size: 7
+    encdec_dilation_base: 2
+    encdec_causal: false
+    encdec_pad_mode: reflect
+    encdec_true_skip: false
+    encdec_compress: 2
+    encdec_lstm: 2
+    decoder_trim_right_ratio: 1.0
+    decoder_final_activation: null
+    decoder_final_activation_params: null
+    quantizer_codebook_dim: 256
+    quantizer_n_q: 3
+    quantizer_n_iter: 2
+    quantizer_bins: 1024
+    quantizer_decay: 0.99
+    quantizer_kmeans_init: true
+    quantizer_kmeans_iters: 50
+    quantizer_threshold_ema_dead_code: 2
+    quantizer_target_bandwidth: [-1]
+  discriminator_params:
+    msstft_discriminator_params:
+      filters: 32
+      in_channels: 1
+      out_channels: 1
+      norm: weight_norm
+      n_ffts: [1024, 2048, 512, 256, 128]
+      hop_lengths: [256, 512, 128, 64, 32]
+      win_lengths: [1024, 2048, 512, 256, 128]
+      activation: LeakyReLU
+      activation_params:
+        negative_slope: 0.3
+  generator_adv_loss_params:
+    average_by_discriminators: false
+    loss_type: mse
+  discriminator_adv_loss_params:
+    average_by_discriminators: false
+    loss_type: mse
+  use_feat_match_loss: true
+  feat_match_loss_params:
+    average_by_discriminators: false
+    average_by_layers: false
+    include_final_outputs: true
+  use_dual_decoder: false
+  use_mel_loss: true
+  mel_loss_params:
+    range_start: 6
+    range_end: 11
+    window: hann
+    n_mels: [10, 20, 40, 80, 160]
+    fmin: 0
+    fmax: null
+    log_base: null
+  lambda_quantization: 0.0
+  lambda_commit: 1.0
+  lambda_reconstruct: 1.0
+  lambda_adv: 1.0
+  lambda_mel: 45.0
+  lambda_feat_match: 2.0
+  cache_generator_outputs: true
+  use_loss_balancer: false
+  apply_enhancement: false
+optim: adamw
+optim_conf:
+  lr: 0.0003
+  betas: [0.5, 0.9]
+  eps: 1.0e-09
+  weight_decay: 0.0
+scheduler: exponentiallr
+scheduler_conf:
+  gamma: 0.999875
+optim2: adamw
+optim2_conf:
+  lr: 0.0003
+  betas: [0.5, 0.9]
+  eps: 1.0e-09
+  weight_decay: 0.0
+scheduler2: exponentiallr
+scheduler2_conf:
+  gamma: 0.999875
+generator_first: true
+skip_discriminator_prob: 0
+num_iters_per_epoch: 5000
+max_epoch: 200
+accum_grad: 1
+batch_size: 64
+batch_type: unsorted
+iterator_type: chunk
+chunk_length: 61440
+num_cache_chunks: 32000
+grad_clip: -1
+grad_noise: false
+sort_in_batch: descending
+sort_batch: descending
+num_workers: 2
+use_amp: false
+log_interval: 500
+keep_nbest_models: 5
+num_att_plot: 0
+seed: 777
+patience: null
+unused_parameters: true
+best_model_criterion:
+- [valid, mel_loss, min]
+- [train, mel_loss, min]
+- [train, total_count, max]
+cudnn_deterministic: false
+cudnn_benchmark: true
