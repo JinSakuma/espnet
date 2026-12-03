@@ -1,0 +1,2 @@
+# Optional signal metrics; no pretrained assessment model is required.
+- name: signal_metric

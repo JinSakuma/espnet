@@ -99,6 +99,7 @@ LIBRIMIX=downloads
 LIBRITTS=downloads
 LIBRITTS_R=downloads
 LJSPEECH=downloads
+LRAC=  # Externally generated data; see egs2/lrac/README.md
 LT_SPEECH_CMD=
 MUSAN=
 MUSDB18=downloads
