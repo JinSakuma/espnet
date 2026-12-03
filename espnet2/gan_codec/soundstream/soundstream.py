@@ -529,6 +529,8 @@ class SoundStreamGenerator(CodecInferenceMixin, nn.Module):
         quantizer_kmeans_iters: int = 50,
         quantizer_threshold_ema_dead_code: int = 2,
         quantizer_target_bandwidth: List[float] = [7.5, 15],
+        *,
+        quantizer_codebook_dim: Optional[int] = None,
     ):
         """Initialize SoundStream Generator.
 
@@ -562,6 +564,9 @@ class SoundStreamGenerator(CodecInferenceMixin, nn.Module):
         # Initialize quantizer
         self.quantizer = ResidualVectorQuantizer(
             dimension=hidden_dim,
+            codebook_dim=(
+                512 if quantizer_codebook_dim is None else quantizer_codebook_dim
+            ),
             n_q=quantizer_n_q,
             bins=quantizer_bins,
             decay=quantizer_decay,
