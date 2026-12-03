@@ -24,6 +24,7 @@ from espnet2.gan_codec.shared.encoder.seanet import SEANetEncoder
 from espnet2.gan_codec.shared.inference import CodecInferenceMixin
 from espnet2.gan_codec.shared.loss.freq_loss import MultiScaleMelSpectrogramLoss
 from espnet2.gan_codec.shared.loss.loss_balancer import Balancer
+from espnet2.gan_codec.shared.loss.semantic_loss import HubertLoss
 from espnet2.gan_codec.shared.quantizer.residual_vq import ResidualVectorQuantizer
 from espnet2.gan_tts.hifigan.hifigan import HiFiGANMultiScaleDiscriminator
 from espnet2.gan_tts.hifigan.loss import (
@@ -140,6 +141,11 @@ class SoundStream(AbsGANCodec):
         cache_generator_outputs: bool = False,
         use_loss_balancer: bool = False,
         balance_ema_decay: float = 0.99,
+        *,
+        apply_enhancement: bool = False,
+        use_semantic_loss: bool = False,
+        semantic_loss_params: Optional[Dict[str, Any]] = None,
+        lambda_semantic: float = 1.0,
     ):
         """Intialize SoundStream model.
 
@@ -149,6 +155,16 @@ class SoundStream(AbsGANCodec):
         generator_params = copy.deepcopy(generator_params)
         mel_loss_params = copy.deepcopy(mel_loss_params)
         super().__init__()
+        self.use_semantic_loss = use_semantic_loss
+        self.lambda_semantic = lambda_semantic
+        self.apply_enhancement = apply_enhancement
+        if use_semantic_loss:
+            self.semantic_loss = HubertLoss(
+                **(
+                    semantic_loss_params
+                    or {"sample_rate": sampling_rate, "model_name": "WAVLM_LARGE"}
+                )
+            )
 
         # define modules
         generator_params.update(sample_rate=sampling_rate)
@@ -272,6 +288,13 @@ class SoundStream(AbsGANCodec):
 
         # TODO(jiatong): double check the multi-channel input
         audio = audio.unsqueeze(1)
+        ref_audio = audio
+        if self.apply_enhancement:
+            if "speech_ref1" not in kwargs:
+                raise ValueError("apply_enhancement requires speech_ref1")
+            ref_audio = kwargs["speech_ref1"].unsqueeze(1)
+            if ref_audio.shape != audio.shape:
+                raise ValueError("input and speech_ref1 shapes must match")
 
         # calculate generator outputs
         reuse_cache = True
@@ -298,7 +321,7 @@ class SoundStream(AbsGANCodec):
         p_hat = self.discriminator(audio_hat)
         with torch.no_grad():
             # do not store discriminator gradient in generator turn
-            p = self.discriminator(audio)
+            p = self.discriminator(ref_audio)
 
         # calculate losses
         adv_loss = self.generator_adv_loss(p_hat)
@@ -306,7 +329,8 @@ class SoundStream(AbsGANCodec):
         codec_commit_loss = codec_commit_loss * self.lambda_commit
         codec_quantization_loss = quantization_loss * self.lambda_quantization
         reconstruct_loss = (
-            self.generator_reconstruct_loss(audio, audio_hat) * self.lambda_reconstruct
+            self.generator_reconstruct_loss(ref_audio, audio_hat)
+            * self.lambda_reconstruct
         )
         codec_loss = codec_commit_loss + codec_quantization_loss
         loss = adv_loss + codec_loss + reconstruct_loss
@@ -323,16 +347,22 @@ class SoundStream(AbsGANCodec):
             loss = loss + feat_match_loss
             stats.update(feat_match_loss=feat_match_loss.item())
         if self.use_mel_loss:
-            mel_loss = self.mel_loss(audio_hat, audio)
+            mel_loss = self.mel_loss(audio_hat, ref_audio)
             mel_loss = self.lambda_mel * mel_loss
             loss = loss + mel_loss
             stats.update(mel_loss=mel_loss.item())
             if self.use_dual_decoder:
-                mel_loss_real = self.mel_loss(audio_hat_real, audio)
+                mel_loss_real = self.mel_loss(audio_hat_real, ref_audio)
                 mel_loss_real = self.lambda_mel * mel_loss_real
                 loss = loss + mel_loss_real
                 stats.update(mel_loss_real=mel_loss_real.item())
 
+        if self.use_semantic_loss:
+            semantic_loss = self.lambda_semantic * self.semantic_loss(
+                audio_hat, ref_audio
+            )
+            loss = loss + semantic_loss
+            stats.update(semantic_loss=semantic_loss.item())
         stats.update(loss=loss.item())
 
         if self.loss_balancer is not None and self.training:
@@ -346,6 +376,8 @@ class SoundStream(AbsGANCodec):
             if self.use_mel_loss:
                 balanced_losses.update(mel=mel_loss)
 
+            if self.use_semantic_loss:
+                balanced_losses.update(semantic=semantic_loss)
             balanced_loss, norm_stats = self.loss_balancer(balanced_losses, audio_hat)
             stats.update(norm_stats)
 
@@ -388,6 +420,13 @@ class SoundStream(AbsGANCodec):
         # setup
         batch_size = audio.size(0)
         audio = audio.unsqueeze(1)
+        ref_audio = audio
+        if self.apply_enhancement:
+            if "speech_ref1" not in kwargs:
+                raise ValueError("apply_enhancement requires speech_ref1")
+            ref_audio = kwargs["speech_ref1"].unsqueeze(1)
+            if ref_audio.shape != audio.shape:
+                raise ValueError("input and speech_ref1 shapes must match")
 
         # calculate generator outputs
         reuse_cache = True
@@ -415,7 +454,7 @@ class SoundStream(AbsGANCodec):
 
         # calculate discriminator outputs
         p_hat = self.discriminator(audio_hat.detach())
-        p = self.discriminator(audio)
+        p = self.discriminator(ref_audio)
 
         # calculate losses
         real_loss, fake_loss = self.discriminator_adv_loss(p_hat, p)

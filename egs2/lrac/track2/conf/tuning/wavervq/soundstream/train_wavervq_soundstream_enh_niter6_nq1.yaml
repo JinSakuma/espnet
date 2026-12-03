@@ -1,0 +1,89 @@
+# Direct standard-SEANet SoundStream; based on conf/train.yaml.
+codec: wavervq_soundstream
+codec_conf:
+  sampling_rate: 24000
+  generator_params:
+    hidden_dim: 128
+    encdec_n_filters: 32
+    encdec_n_residual_layers: 1
+    encdec_ratios: [8, 5, 4, 2]
+    encdec_activation: ELU
+    encdec_activation_params:
+      alpha: 1.0
+    encdec_norm: weight_norm
+    encdec_causal: false
+    encdec_lstm: 2
+    quantizer_codebook_dim: 128
+    quantizer_n_q: 1
+    quantizer_n_iter: 6
+    quantizer_bins: 1024
+    quantizer_kmeans_init: true
+    quantizer_kmeans_iters: 50
+    quantizer_target_bandwidth: [-1]
+    param_share: true
+  use_dual_decoder: false
+  use_mel_loss: true
+  mel_loss_params:
+    range_start: 6
+    range_end: 11
+    n_mels: [10, 20, 40, 80, 160]
+    log_base: null
+  lambda_quantization: 0.25
+  lambda_commit: 1.0
+  lambda_reconstruct: 1.0
+  lambda_adv: 1.0
+  lambda_mel: 45.0
+  lambda_feat_match: 2.0
+  cache_generator_outputs: true
+  apply_enhancement: true
+optim: adam
+optim_conf:
+  lr: 0.0002
+  betas: [0.5, 0.9]
+optim2: adam
+optim2_conf:
+  lr: 0.0002
+  betas: [0.5, 0.9]
+scheduler: exponentiallr
+scheduler_conf:
+  gamma: 0.999875
+scheduler2: exponentiallr
+scheduler2_conf:
+  gamma: 0.999875
+generator_first: true
+num_iters_per_epoch: 1000
+max_epoch: 200
+batch_size: 8
+batch_type: unsorted
+iterator_type: chunk
+chunk_length: 24000
+num_cache_chunks: 64
+num_workers: 2
+use_amp: false
+grad_clip: -1
+log_interval: 50
+keep_nbest_models: 5
+num_att_plot: 0
+seed: 777
+patience: null
+unused_parameters: true
+best_model_criterion:
+- [valid, mel_loss, min]
+- [train, mel_loss, min]
+- [train, total_count, max]
+rir_scp: data/rirs.scp
+rir_apply_prob: 0.5
+noise_scp: data/noise.scp
+noise_apply_prob: 0.8
+validation_rir_scp: data/rirs_val.scp
+validation_noise_scp: data/noise_val.scp
+noise_db_range: '-5_30'
+short_noise_thres: 0.5
+sample_rate: 24000
+use_reverberant_ref: false
+num_spk: 1
+flexible_numspk: false
+num_noise_type: 1
+force_single_channel: true
+avoid_allzero_segment: true
+apply_enhancement: true

@@ -44,6 +44,36 @@ codec_inference_condition() {
     fi
     return 0
 }
+# Select references explicitly: never score enhancement against noisy input.
+codec_scoring_condition() {
+    reference_scp="$1/wav.scp"
+    if [ "$3" = true ]; then
+        reference_scp="$1/reference.scp"
+    fi
+    if [ ! -f "${reference_scp}" ]; then
+        echo "Missing scoring reference: ${reference_scp}" >&2
+        return 1
+    fi
+    scoring_condition_args=(--use_gpu "$2")
+    if [ -f "$1/text" ]; then
+        scoring_condition_args+=(--text "$1/text")
+    fi
+}
+codec_enhancement_mode() {
+    if [ ! -f "$1" ]; then echo false; return; fi
+    "${python}" - "$1" <<'PYCODE'
+import sys
+import yaml
+with open(sys.argv[1], encoding="utf-8") as stream:
+    config = yaml.safe_load(stream) or {}
+enabled = config.get("apply_enhancement")
+if enabled is None:
+    enabled = (config.get("codec_conf") or {}).get("apply_enhancement", False)
+if not isinstance(enabled, bool):
+    raise ValueError("apply_enhancement must be true or false")
+print(str(enabled).lower())
+PYCODE
+}
 SECONDS=0
 
 # General configuration
@@ -98,6 +128,7 @@ inference_model=train.total_count.best.pth # Model path for decoding.
 download_model=""  # Download a model from Model Zoo and use it for decoding.
 
 # Scoring related
+apply_enhancement="" # Explicit override; otherwise read the training configuration.
 scoring_config="" # Config for scoring.
 scoring_args=""   # Arguments for scoring.
                   # Note that it will overwrite args in scoring config.
@@ -168,6 +199,7 @@ Options:
     --download_model    # Download a model from Model Zoo and use it for decoding (default="${download_model}").
 
     # Scoring related
+    --apply_enhancement  # Use clean references for enhancement training/evaluation.
     --scoring_config     # Config for scoring (default="${scoring_config}").
     --scoring_args       # Arguments for scoring (default="${scoring_args}").
     --scoring_tag        # Suffix for scoring directory (default="${scoring_tag}").
@@ -255,6 +287,18 @@ if [ -z "${codec_exp}" ]; then
 fi
 
 
+if [ -z "${apply_enhancement}" ]; then
+    _enhancement_config=${train_config}
+    if [ ! -f "${_enhancement_config}" ]; then
+        _enhancement_config="${codec_exp}/config.yaml"
+    fi
+    apply_enhancement=$(codec_enhancement_mode "${_enhancement_config}")
+fi
+case "${apply_enhancement}" in
+    true|false) ;;
+    *) log "apply_enhancement must be true or false"; exit 2 ;;
+esac
+
 # ========================== Main stages start from here. ==========================
 
 if ! "${skip_data_prep}"; then
@@ -293,6 +337,21 @@ if ! "${skip_data_prep}"; then
                 --audio-format "${audio_format}" --fs "${fs}" ${_opts} \
                 "data/${dset}/wav.scp" "${data_feats}${_suf}/${dset}"
             echo "${feats_type}" > "${data_feats}${_suf}/${dset}/feats_type"
+            if [ "${dset}" != "${train_set}" ] && [ "${dset}" != "${valid_set}" ]; then
+                if ${apply_enhancement}; then
+                    if [ ! -f "data/${dset}/reference.scp" ]; then
+                        log "Missing clean reference: data/${dset}/reference.scp"; exit 1
+                    fi
+                    # shellcheck disable=SC2086
+                    scripts/audio/format_wav_scp.sh --nj "${nj}" --cmd "${train_cmd}" \
+                        --audio-format "${audio_format}" --fs "${fs}" ${_opts} \
+                        --out_filename reference.scp \
+                        "data/${dset}/reference.scp" "${data_feats}/${dset}"
+                fi
+                if [ -f "data/${dset}/text" ]; then
+                    cp "data/${dset}/text" "${data_feats}/${dset}/text"
+                fi
+            fi
         done
     fi
 
@@ -387,6 +446,7 @@ if ! "${skip_train}"; then
             ${python} -m "espnet2.bin.gan_codec_train" \
                 --collect_stats true \
                 --use_preprocessor true \
+                --apply_enhancement "${apply_enhancement}" \
                 --train_data_path_and_name_and_type "${_train_dir}/${_scp},audio,${_type}" \
                 --valid_data_path_and_name_and_type "${_valid_dir}/${_scp},audio,${_type}" \
                 --train_shape_file "${_logdir}/train.JOB.scp" \
@@ -446,6 +506,7 @@ if ! "${skip_train}"; then
             --multiprocessing_distributed true -- \
             ${python} -m "espnet2.bin.gan_codec_train" \
                 --use_preprocessor true \
+                --apply_enhancement "${apply_enhancement}" \
                 --resume true \
                 --fold_length "${audio_fold_length}" \
                 --train_data_path_and_name_and_type "${_train_dir}/${_scp},audio,${_type}" \
@@ -600,7 +661,8 @@ if ! "${skip_eval}"; then
             codec_inference_condition "${_base_inference_tag}" "${_bandwidth}" "${_iteration}"
         for dset in ${test_sets}; do
             _data="${data_feats}/${dset}"
-            _gt_wavscp="${_data}/wav.scp"
+            codec_scoring_condition "${_data}" "${gpu_inference}" "${apply_enhancement}"
+            _gt_wavscp=${reference_scp}
             _dir="${codec_exp}/${inference_tag}/${dset}"
             _gen_wavscp="${_dir}/wav/wav.scp"
 
@@ -636,7 +698,7 @@ if ! "${skip_eval}"; then
                     --gt "${_gt_wavscp}" \
                     --output_file "${_logdir}/result.JOB.txt" \
                     --score_config "${scoring_config}" \
-                    ${scoring_args} || { cat $(grep -l -i error "${_logdir}"/codec_evaluate.*.log) ; exit 1; }
+                    "${scoring_condition_args[@]}" ${scoring_args} || { cat $(grep -l -i error "${_logdir}"/codec_evaluate.*.log) ; exit 1; }
 
             # 4. Aggregate the results
             ${python} pyscripts/utils/aggregate_eval.py \

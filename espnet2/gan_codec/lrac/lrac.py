@@ -143,6 +143,11 @@ class LRACConvBaseline(Encodec):
             lambda_adv=1.0,
             lambda_feat_match=1.0,
             lambda_mel=1.0,
+            use_semantic_loss=False,
+            semantic_loss_params=dict(
+                sample_rate=24000, model_name="WAVLM_LARGE", feature_ids=None
+            ),
+            lambda_semantic=0.1,
             cache_generator_outputs=True,
             use_loss_balancer=False,
             balance_ema_decay=0.99,

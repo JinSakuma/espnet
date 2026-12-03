@@ -62,6 +62,29 @@ run `bash run.sh --stage 7 --stop_stage 7` in an environment with VERSA
 installed. Neural assessment models are not part of this default setup.
 No automatic model publication is enabled.
 
+## Additional training configurations
+
+Six profiles under `track2/conf/tuning/wavervq/` provide reconstruction and
+enhancement variants. Select one with `--train_config`; filenames specify the
+waveform iteration count and the quantizers per iteration.
+
+| Codec directory | Reconstruction | Enhancement |
+| --- | --- | --- |
+| `soundstream` | `train_wavervq_soundstream_niter2_nq3.yaml` | `train_wavervq_soundstream_enh_niter6_nq1.yaml` |
+| `encodec` | `train_wavervq_encodec_niter2_nq3.yaml` | `train_wavervq_encodec_enh_niter3_nq2.yaml` |
+| `dac` | `train_wavervq_dac_niter3_nq2.yaml` | `train_wavervq_dac_enh_niter2_nq3.yaml` |
+
+The SoundStream profiles use standard SEANet and `wavervq_soundstream`, rather
+than the generic LRAC architecture used by older experimental configurations.
+All six use six streams, 1024 bins and frame shift 320 at 24 kHz, giving a
+nominal total bitrate of 4.5 kb/s. EnCodec/DAC retain their original model and
+optimization settings. Training results for these profiles are not provided.
+
+Enhancement requires `data/rirs.scp`, `data/noise.scp`, `data/rirs_val.scp` and
+`data/noise_val.scp`. Reconstruction profiles do not read these manifests.
+Use `--target_iters` to select inference iterations within the trained count.
+Enhancement evaluation also requires each test set's clean `reference.scp`.
+
 ## Saved tokens and independent decoding
 
 Inference saves `codec/codec.scp` and `codec/metadata.json` in each test

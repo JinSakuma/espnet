@@ -58,6 +58,10 @@ class AudioCoding:
         model.to(dtype=getattr(torch, dtype)).eval()
         self.device = device
         self.dtype = dtype
+        train_args = argparse.Namespace(**vars(train_args))
+        train_args.apply_enhancement = False
+        train_args.validation_rir_scp = None
+        train_args.validation_noise_scp = None
         self.train_args = train_args
         self.model = model
         self.codec = model.codec

@@ -3,7 +3,7 @@
 
 """SoundStream codec with iterative waveform-residual quantization."""
 
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 import torch
 from typeguard import typechecked
@@ -11,6 +11,7 @@ from typeguard import typechecked
 from espnet2.gan_codec.abs_gan_codec import AbsGANCodec
 from espnet2.gan_codec.shared.loss.freq_loss import MultiScaleMelSpectrogramLoss
 from espnet2.gan_codec.shared.loss.loss_balancer import Balancer
+from espnet2.gan_codec.shared.loss.semantic_loss import HubertLoss
 from espnet2.gan_codec.soundstream.soundstream import SoundStreamDiscriminator
 from espnet2.gan_codec.wavervq.soundstream_generator import WaveRVQSoundStreamGenerator
 from espnet2.gan_tts.hifigan.loss import (
@@ -132,6 +133,10 @@ class WaveRVQSoundStream(AbsGANCodec):
         cache_generator_outputs: bool = False,
         use_loss_balancer: bool = False,
         balance_ema_decay: float = 0.99,
+        *,
+        use_semantic_loss: bool = False,
+        semantic_loss_params: Optional[Dict[str, Any]] = None,
+        lambda_semantic: float = 1.0,
     ):
         """Intialize SoundStream model.
 
@@ -141,6 +146,16 @@ class WaveRVQSoundStream(AbsGANCodec):
         if use_dual_decoder:
             raise ValueError("WaveRVQ does not support use_dual_decoder=True")
         super().__init__()
+        self.use_semantic_loss = use_semantic_loss
+        self.lambda_semantic = lambda_semantic
+        if use_semantic_loss:
+            self.semantic_loss = HubertLoss(
+                **(
+                    semantic_loss_params
+                    or {"sample_rate": sampling_rate, "model_name": "WAVLM_LARGE"}
+                )
+            )
+
         self.apply_enhancement = apply_enhancement
         generator_params = {**generator_params, "sample_rate": sampling_rate}
         self.generator = WaveRVQSoundStreamGenerator(**generator_params)
@@ -230,10 +245,11 @@ class WaveRVQSoundStream(AbsGANCodec):
         batch_size = audio.size(0)
         audio = audio.unsqueeze(1)
         if self.apply_enhancement:
+            if "speech_ref1" not in kwargs:
+                raise ValueError("apply_enhancement requires speech_ref1")
             ref_audio = kwargs["speech_ref1"].unsqueeze(1)
-            assert (
-                audio.shape == ref_audio.shape
-            ), "Length mismatch between input and reference audio"
+            if ref_audio.shape != audio.shape:
+                raise ValueError("input and speech_ref1 shapes must match")
         else:
             ref_audio = audio
         reuse_cache = True
@@ -288,6 +304,12 @@ class WaveRVQSoundStream(AbsGANCodec):
                 mel_loss_real = self.lambda_mel * mel_loss_real
                 loss = loss + mel_loss_real
                 stats.update(mel_loss_real=mel_loss_real.item())
+        if self.use_semantic_loss:
+            semantic_loss = self.lambda_semantic * self.semantic_loss(
+                audio_hat, ref_audio
+            )
+            loss = loss + semantic_loss
+            stats.update(semantic_loss=semantic_loss.item())
         stats.update(loss=loss.item())
         if self.loss_balancer is not None and self.training:
             balanced_losses = {"reconstruct": reconstruct_loss, "adv": adv_loss}
@@ -295,6 +317,8 @@ class WaveRVQSoundStream(AbsGANCodec):
                 balanced_losses.update(feat_match=feat_match_loss)
             if self.use_mel_loss:
                 balanced_losses.update(mel=mel_loss)
+            if self.use_semantic_loss:
+                balanced_losses.update(semantic=semantic_loss)
             balanced_loss, norm_stats = self.loss_balancer(balanced_losses, audio_hat)
             stats.update(norm_stats)
             loss = sum(balanced_loss.values()) + codec_loss
@@ -322,10 +346,11 @@ class WaveRVQSoundStream(AbsGANCodec):
         batch_size = audio.size(0)
         audio = audio.unsqueeze(1)
         if self.apply_enhancement:
+            if "speech_ref1" not in kwargs:
+                raise ValueError("apply_enhancement requires speech_ref1")
             ref_audio = kwargs["speech_ref1"].unsqueeze(1)
-            assert (
-                audio.shape == ref_audio.shape
-            ), "Length mismatch between input and reference audio"
+            if ref_audio.shape != audio.shape:
+                raise ValueError("input and speech_ref1 shapes must match")
         else:
             ref_audio = audio
         reuse_cache = True

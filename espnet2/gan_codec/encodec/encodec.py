@@ -1,7 +1,7 @@
 # Copyright 2024 Jinchuan Tian
 #  Apache 2.0  (http://www.apache.org/licenses/LICENSE-2.0)
 
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 import torch
 
@@ -99,6 +99,11 @@ class Encodec(SoundStream):
         cache_generator_outputs: bool = False,
         use_loss_balancer: bool = False,
         balance_ema_decay: float = 0.99,
+        *,
+        apply_enhancement: bool = False,
+        use_semantic_loss: bool = False,
+        semantic_loss_params: Optional[Dict[str, Any]] = None,
+        lambda_semantic: float = 1.0,
     ):
         # Note(Jinchuan): re-apply everything except the discriminator config.
         # Init discriminator from default config and then override it.
@@ -121,6 +126,10 @@ class Encodec(SoundStream):
             cache_generator_outputs=cache_generator_outputs,
             use_loss_balancer=use_loss_balancer,
             balance_ema_decay=balance_ema_decay,
+            apply_enhancement=apply_enhancement,
+            use_semantic_loss=use_semantic_loss,
+            semantic_loss_params=semantic_loss_params,
+            lambda_semantic=lambda_semantic,
         )
 
         self.discriminator = EncodecDiscriminator(**discriminator_params)

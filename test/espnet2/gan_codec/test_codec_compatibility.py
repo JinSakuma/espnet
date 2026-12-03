@@ -87,6 +87,8 @@ def test_legacy_shell_arguments_are_accepted_before_running_stages():
             "1 2 3",
             "--target_bandwidths",
             "-1 3",
+            "--apply_enhancement",
+            "true",
             "--help",
         ],
         cwd=ROOT / "egs2/lrac/track2",

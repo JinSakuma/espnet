@@ -20,9 +20,14 @@ from espnet2.gan_codec.shared.decoder.seanet import SEANetDecoder
 from espnet2.gan_codec.shared.discriminator.msmpmb_discriminator import (
     MultiScaleMultiPeriodMultiBandDiscriminator,
 )
+from espnet2.gan_codec.shared.discriminator.msstft_discriminator import (
+    MultiScaleSTFTDiscriminator,
+)
 from espnet2.gan_codec.shared.encoder.seanet import SEANetEncoder
 from espnet2.gan_codec.shared.inference import CodecInferenceMixin
 from espnet2.gan_codec.shared.loss.freq_loss import MultiScaleMelSpectrogramLoss
+from espnet2.gan_codec.shared.loss.loss_balancer import Balancer
+from espnet2.gan_codec.shared.loss.semantic_loss import HubertLoss
 from espnet2.gan_codec.shared.quantizer.residual_vq import ResidualVectorQuantizer
 from espnet2.gan_tts.hifigan.loss import (
     DiscriminatorAdversarialLoss,
@@ -138,6 +143,13 @@ class DAC(AbsGANCodec):
         lambda_feat_match: float = 2.0,
         lambda_mel: float = 45.0,
         cache_generator_outputs: bool = False,
+        *,
+        apply_enhancement: bool = False,
+        use_semantic_loss: bool = False,
+        semantic_loss_params: Optional[Dict[str, Any]] = None,
+        lambda_semantic: float = 1.0,
+        use_loss_balancer: bool = False,
+        balance_ema_decay: float = 0.99,
     ):
         """Intialize DAC model.
 
@@ -147,6 +159,21 @@ class DAC(AbsGANCodec):
         generator_params = copy.deepcopy(generator_params)
         mel_loss_params = copy.deepcopy(mel_loss_params)
         super().__init__()
+        self.use_semantic_loss = use_semantic_loss
+        self.lambda_semantic = lambda_semantic
+        self.loss_balancer = (
+            Balancer(ema_decay=balance_ema_decay, per_batch_item=True)
+            if use_loss_balancer
+            else None
+        )
+        self.apply_enhancement = apply_enhancement
+        if use_semantic_loss:
+            self.semantic_loss = HubertLoss(
+                **(
+                    semantic_loss_params
+                    or {"sample_rate": sampling_rate, "model_name": "WAVLM_LARGE"}
+                )
+            )
 
         # define modules
         generator_params.update(sample_rate=sampling_rate)
@@ -261,6 +288,13 @@ class DAC(AbsGANCodec):
 
         # TODO(jiatong): double check the multi-channel input
         audio = audio.unsqueeze(1)
+        ref_audio = audio
+        if self.apply_enhancement:
+            if "speech_ref1" not in kwargs:
+                raise ValueError("apply_enhancement requires speech_ref1")
+            ref_audio = kwargs["speech_ref1"].unsqueeze(1)
+            if ref_audio.shape != audio.shape:
+                raise ValueError("input and speech_ref1 shapes must match")
 
         # calculate generator outputs
         reuse_cache = True
@@ -287,7 +321,7 @@ class DAC(AbsGANCodec):
         p_hat = self.discriminator(audio_hat)
         with torch.no_grad():
             # do not store discriminator gradient in generator turn
-            p = self.discriminator(audio)
+            p = self.discriminator(ref_audio)
 
         # calculate losses
         adv_loss = self.generator_adv_loss(p_hat)
@@ -295,7 +329,8 @@ class DAC(AbsGANCodec):
         codec_commit_loss = codec_commit_loss * self.lambda_commit
         codec_quantization_loss = quantization_loss * self.lambda_quantization
         reconstruct_loss = (
-            self.generator_reconstruct_loss(audio, audio_hat) * self.lambda_reconstruct
+            self.generator_reconstruct_loss(ref_audio, audio_hat)
+            * self.lambda_reconstruct
         )
         codec_loss = codec_commit_loss + codec_quantization_loss
         loss = adv_loss + codec_loss + reconstruct_loss
@@ -312,16 +347,35 @@ class DAC(AbsGANCodec):
             loss = loss + feat_match_loss
             stats.update(feat_match_loss=feat_match_loss.item())
         if self.use_mel_loss:
-            mel_loss = self.mel_loss(audio_hat, audio)
+            mel_loss = self.mel_loss(audio_hat, ref_audio)
             mel_loss = self.lambda_mel * mel_loss
             loss = loss + mel_loss
             stats.update(mel_loss=mel_loss.item())
             if self.use_dual_decoder:
-                mel_loss_real = self.mel_loss(audio_hat_real, audio)
+                mel_loss_real = self.mel_loss(audio_hat_real, ref_audio)
                 mel_loss_real = self.lambda_mel * mel_loss_real
                 loss = loss + mel_loss_real
                 stats.update(mel_loss_real=mel_loss_real.item())
 
+        if self.use_semantic_loss:
+            semantic_loss = self.lambda_semantic * self.semantic_loss(
+                audio_hat, ref_audio
+            )
+            loss = loss + semantic_loss
+            stats.update(semantic_loss=semantic_loss.item())
+        if self.loss_balancer is not None and self.training:
+            balanced_losses = dict(reconstruct=reconstruct_loss, adv=adv_loss)
+            if self.use_feat_match_loss:
+                balanced_losses["feat_match"] = feat_match_loss
+            if self.use_mel_loss:
+                balanced_losses["mel"] = mel_loss
+            if self.use_semantic_loss:
+                balanced_losses["semantic"] = semantic_loss
+            balanced, norm_stats = self.loss_balancer(balanced_losses, audio_hat)
+            loss = sum(balanced.values()) + codec_loss
+            if self.use_mel_loss and self.use_dual_decoder:
+                loss = loss + mel_loss_real
+            stats.update(norm_stats)
         stats.update(loss=loss.item())
 
         loss, stats, weight = force_gatherable((loss, stats, batch_size), loss.device)
@@ -359,6 +413,13 @@ class DAC(AbsGANCodec):
         # setup
         batch_size = audio.size(0)
         audio = audio.unsqueeze(1)
+        ref_audio = audio
+        if self.apply_enhancement:
+            if "speech_ref1" not in kwargs:
+                raise ValueError("apply_enhancement requires speech_ref1")
+            ref_audio = kwargs["speech_ref1"].unsqueeze(1)
+            if ref_audio.shape != audio.shape:
+                raise ValueError("input and speech_ref1 shapes must match")
 
         # calculate generator outputs
         reuse_cache = True
@@ -386,7 +447,7 @@ class DAC(AbsGANCodec):
 
         # calculate discriminator outputs
         p_hat = self.discriminator(audio_hat.detach())
-        p = self.discriminator(audio)
+        p = self.discriminator(ref_audio)
 
         # calculate losses
         real_loss, fake_loss = self.discriminator_adv_loss(p_hat, p)
@@ -687,6 +748,9 @@ class DACDiscriminator(nn.Module):
             },
         },
         scale_follow_official_norm: bool = False,
+        *,
+        discriminator_type: str = "msmpmb",
+        msstft_discriminator_params: dict = None,
     ):
         """Initialize DAC Discriminator module.
 
@@ -695,9 +759,26 @@ class DACDiscriminator(nn.Module):
         """
         super().__init__()
 
-        self.msmpmb_discriminator = MultiScaleMultiPeriodMultiBandDiscriminator(
-            **msmpmb_discriminator_params
-        )
+        self.discriminator_type = discriminator_type
+        if discriminator_type == "msmpmb":
+            self.msmpmb_discriminator = MultiScaleMultiPeriodMultiBandDiscriminator(
+                **msmpmb_discriminator_params
+            )
+        elif discriminator_type == "msstft":
+            params = msstft_discriminator_params or dict(
+                filters=32,
+                in_channels=1,
+                out_channels=1,
+                norm="weight_norm",
+                n_ffts=[1024, 2048, 512, 256, 128],
+                hop_lengths=[256, 512, 128, 64, 32],
+                win_lengths=[1024, 2048, 512, 256, 128],
+                activation="LeakyReLU",
+                activation_params=dict(negative_slope=0.3),
+            )
+            self.msstft = MultiScaleSTFTDiscriminator(**params)
+        else:
+            raise ValueError("discriminator_type must be msmpmb or msstft")
 
     def forward(self, x: torch.Tensor) -> List[List[torch.Tensor]]:
         """Calculate forward propagation.
@@ -711,5 +792,6 @@ class DACDiscriminator(nn.Module):
                 multi period ones are concatenated.
 
         """
-        msmpmb_outs = self.msmpmb_discriminator(x)
-        return msmpmb_outs
+        if self.discriminator_type == "msstft":
+            return self.msstft(x)
+        return self.msmpmb_discriminator(x)
