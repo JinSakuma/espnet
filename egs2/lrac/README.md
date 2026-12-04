@@ -2,8 +2,8 @@
 
 This recipe provides an implementation of [WaveRVQ](https://arxiv.org/abs/2611.36921),
 accepted to SLT 2026, using the ESPnet2 neural audio codec framework.
-It includes a SoundStream-based variant with a training configuration for
-audio reconstruction on LRAC Challenge 2025 Track 2 data.
+It includes SoundStream- and EnCodec-based variants, with training
+configurations for audio reconstruction on LRAC Challenge 2025 Track 2 data.
 
 
 ## Prepare data
