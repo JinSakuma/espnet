@@ -1,15 +1,10 @@
-# LRAC Track 2: WaveRVQ SoundStream
+# LRAC Track 2: WaveRVQ
 
-This recipe reconstructs LRAC Challenge 2025 Track 2 audio using the standard
-SEANet-based `wavervq_soundstream` codec. It uses two waveform-residual
-iterations with shared encoder/decoder parameters and three quantizers per
-iteration. At 24 kHz, a frame shift of 320 samples and 1024 bins give six
-streams and a nominal total bitrate of 4.5 kb/s at full bandwidth.
+This recipe provides an implementation of [WaveRVQ](https://arxiv.org/abs/2611.36921),
+accepted to SLT 2026, using the ESPnet2 neural audio codec framework.
+It includes a SoundStream-based variant with a training configuration for
+audio reconstruction on LRAC Challenge 2025 Track 2 data.
 
-This is a representative configuration, not the generic LRAC baseline
-architecture. Full-corpus training, benchmark scores and pretrained weights
-are not provided yet. The small automated integration case is under
-`egs2/mini_an4/codec1/conf/train_wavervq_debug.yaml`.
 
 ## Prepare data
 
@@ -44,85 +39,56 @@ at stage 2.
 
 ## Train and infer
 
-Set up an ESPnet training environment, then run from the recipe directory:
+The following example trains the SoundStream-based WaveRVQ reconstruction
+model with two waveform-residual iterations and three quantizers per iteration.
+It uses four GPUs for training and one GPU for inference and GPU-compatible
+scoring metrics.
+
+Set up an ESPnet training environment and install VERSA for scoring.
+Run the following command from `egs2/lrac/track2` after completing
+data preparation and statistics collection (stages 2–4):
 
 ```sh
-cd egs2/lrac/track2
-bash run.sh --ngpu 1
+bash ./codec.sh \
+  --stage 2 \
+  --stop_stage 7 \
+  --ngpu 4 \
+  --fs 24000 \
+  --audio_format wav \
+  --train_config conf/tuning/wavervq/soundstream/train_wavervq_soundstream_niter2_nq3.yaml \
+  --inference_config conf/tuning/wavervq/decode_wavervq.yaml \
+  --scoring_config conf/score.yaml \
+  --inference_nj 1 \
+  --gpu_inference true \
+  --inference_model valid.mel_loss.best.pth \
+  --target_bandwidths "-1" \
+  --target_iters "2" \
+  --train_set speech \
+  --valid_set speech_validation \
+  --test_sets "open_testset_track2_clean open_testset_track2_noisy open_testset_track2_reverb"
 ```
 
-The default stops after inference at stage 6. To run only the preparation
-stages, pass `--stop_stage 3`. Configuration defaults are `conf/train.yaml`
-and `conf/decode.yaml`; command-line options are forwarded to the common
-pipeline. `bash run.sh --help` lists its options. The scheduler configuration
-is the standard local `cmd.sh`, without cluster-specific overrides.
+This command runs training at stage 5, inference at stage 6, and scoring
+at stage 7. Inference uses the checkpoint with the lowest validation mel
+loss, `valid.mel_loss.best.pth`. The decoding configuration produces
+reconstructed waveforms without saving tokens.
 
-Optional signal scoring uses VERSA and `conf/score.yaml`; after inference,
-run `bash run.sh --stage 7 --stop_stage 7` in an environment with VERSA
-installed. Neural assessment models are not part of this default setup.
-No automatic model publication is enabled.
+`--target_iters "2"` selects two waveform-residual iterations, and
+`--target_bandwidths "-1"` uses all three quantizers in each iteration.
+This configuration has six streams and a nominal total bitrate of
+4.5 kb/s at 24 kHz. This reconstruction configuration does not require
+noise/RIR manifests or separate clean-reference manifests.
 
-### Optional model-backed scoring
+To run inference and scoring with an existing checkpoint, use the same
+command with `--stage 6`. To run scoring only, use `--stage 7`.
+Keep the training configuration, checkpoint, iteration count, and bandwidth
+options consistent so that the same experiment and inference outputs
+are selected.
 
-`conf/score_full.yaml` adds PESQ, STOI, UTMOS, Audiobox Aesthetics,
-reference-based SCOREQ (`natural` domain), and Sheet SSQA to the signal metrics.
-It targets VERSA **v1.1.0**, commit
-`38454c95f95d9ea717ebf800abe237e846b0f16e`, selected by ESPnet's
-[VERSA installer](../../tools/installers/install_versa.sh). This release supports
-the cache settings without local VERSA patches. Keep the default `conf/score.yaml`
-for scoring that does not need pretrained assessment models.
+`--ngpu` controls training, while `--gpu_inference true` enables GPU use
+for inference and GPU-compatible scoring metrics. With `--inference_nj 1`,
+inference runs as one job on one GPU. Metrics such as PESQ and STOI run
+on the CPU.
 
-Use an environment with VERSA's `audio` and `ml` extras (including PESQ, pystoi,
-and the Torch Hub model dependencies). Install its compatible Audiobox and
-SCOREQ backends following the pinned VERSA
-[Audiobox installer](https://github.com/wavlab-speech/versa/blob/38454c95f95d9ea717ebf800abe237e846b0f16e/tools/install_audiobox-aesthetics.sh)
-and [SCOREQ installer](https://github.com/wavlab-speech/versa/blob/38454c95f95d9ea717ebf800abe237e846b0f16e/tools/install_scoreq.sh);
-SCOREQ also needs the compatible fairseq backend. These are additional
-dependencies, not part of the lightweight recipe setup.
-
-From `egs2/lrac/track2`, after inference, run:
-
-```sh
-bash run.sh --stage 7 --stop_stage 7 \
-  --scoring_config conf/score_full.yaml --gpu_inference true
-```
-
-For an existing experiment, pass the same `--train_config`, `--inference_config`,
-`--inference_model`, `--target_iters`, and `--target_bandwidths` used for inference,
-or set `--codec_exp` and the matching inference options.
-VERSA v1.1.0 requires GPU mode for Audiobox, so CUDA must be available.
-
-First use downloads UTMOS (`ftshijt/SpeechMOS:main`), the default Audiobox
-Hugging Face checkpoint, SCOREQ's natural-domain reference model, and Sheet
-SSQA (`unilight/sheet:v0.1.0`). Cache locations under `exp/score_models/` are
-relative to the recipe directory; no pre-existing snapshot path is required.
-Record the resolved model revisions and Torch Hub checkouts with evaluation
-results: pinning VERSA alone does not pin these external weights. The configuration
-has not yet been validated by downloading every model and running full scoring.
-
-## Saved tokens and independent decoding
-
-Inference saves `codec/codec.scp` and `codec/metadata.json` in each test
-set's inference output directory. Metadata is checked for consistency
-between parallel jobs and retained next to the aggregated token index.
-Tokens have shape `(streams, batch, frames)`, ordered by iteration then
-quantizer. `target_bandwidth` is kb/s **per iteration**, and `-1` selects all
-quantizers. Keep the metadata with the token files:
-
-```python
-import json
-import numpy as np
-from espnet2.bin.gan_codec_inference import AudioCoding
-
-coding = AudioCoding(train_config="path/to/config.yaml", model_file="path/to/model.pth")
-with open("path/to/codec/metadata.json") as stream:
-    metadata = json.load(stream)
-codes = np.load("path/to/codec/utterance.npy")
-audio = coding.decode(codes, decode_conf=metadata)["resyn_audio"]
-```
-
-The decoding iteration count cannot be inferred uniquely from the number
-of streams. `decode` retains frame padding; preserve original sample counts
-if exact trimming is needed later. `reconstruct` and CLI-saved WAV files
-are trimmed to the original input length. Setting `reconstruct_only: true`
-produces only waveforms and does not save token files or metadata.
+The default `conf/score.yaml` computes signal metrics without pretrained
+assessment models.
