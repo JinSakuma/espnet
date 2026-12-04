@@ -62,6 +62,44 @@ run `bash run.sh --stage 7 --stop_stage 7` in an environment with VERSA
 installed. Neural assessment models are not part of this default setup.
 No automatic model publication is enabled.
 
+### Optional model-backed scoring
+
+`conf/score_full.yaml` adds PESQ, STOI, UTMOS, Audiobox Aesthetics,
+reference-based SCOREQ (`natural` domain), and Sheet SSQA to the signal metrics.
+It targets VERSA **v1.1.0**, commit
+`38454c95f95d9ea717ebf800abe237e846b0f16e`, selected by ESPnet's
+[VERSA installer](../../tools/installers/install_versa.sh). This release supports
+the cache settings without local VERSA patches. Keep the default `conf/score.yaml`
+for scoring that does not need pretrained assessment models.
+
+Use an environment with VERSA's `audio` and `ml` extras (including PESQ, pystoi,
+and the Torch Hub model dependencies). Install its compatible Audiobox and
+SCOREQ backends following the pinned VERSA
+[Audiobox installer](https://github.com/wavlab-speech/versa/blob/38454c95f95d9ea717ebf800abe237e846b0f16e/tools/install_audiobox-aesthetics.sh)
+and [SCOREQ installer](https://github.com/wavlab-speech/versa/blob/38454c95f95d9ea717ebf800abe237e846b0f16e/tools/install_scoreq.sh);
+SCOREQ also needs the compatible fairseq backend. These are additional
+dependencies, not part of the lightweight recipe setup.
+
+From `egs2/lrac/track2`, after inference, run:
+
+```sh
+bash run.sh --stage 7 --stop_stage 7 \
+  --scoring_config conf/score_full.yaml --gpu_inference true
+```
+
+For an existing experiment, pass the same `--train_config`, `--inference_config`,
+`--inference_model`, `--target_iters`, and `--target_bandwidths` used for inference,
+or set `--codec_exp` and the matching inference options.
+VERSA v1.1.0 requires GPU mode for Audiobox, so CUDA must be available.
+
+First use downloads UTMOS (`ftshijt/SpeechMOS:main`), the default Audiobox
+Hugging Face checkpoint, SCOREQ's natural-domain reference model, and Sheet
+SSQA (`unilight/sheet:v0.1.0`). Cache locations under `exp/score_models/` are
+relative to the recipe directory; no pre-existing snapshot path is required.
+Record the resolved model revisions and Torch Hub checkouts with evaluation
+results: pinning VERSA alone does not pin these external weights. The configuration
+has not yet been validated by downloading every model and running full scoring.
+
 ## Saved tokens and independent decoding
 
 Inference saves `codec/codec.scp` and `codec/metadata.json` in each test
