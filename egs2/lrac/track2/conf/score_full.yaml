@@ -1,0 +1,25 @@
+# Optional model-backed scoring; requires VERSA v1.1.0 and GPU inference.
+# See the LRAC README for dependencies and model download details.
+- name: signal_metric
+- name: pesq
+- name: stoi
+
+- name: pseudo_mos
+  predictor_types: [utmos]
+  cache_dir: exp/score_models/utmos
+  predictor_args:
+    utmos:
+      fs: 16000
+
+- name: audiobox_aesthetics
+  batch_size: 1
+  use_huggingface: true
+  cache_dir: exp/score_models/audiobox
+
+- name: scoreq_ref
+  data_domain: natural
+  cache_dir: exp/score_models/scoreq_pt-models
+
+- name: sheet_ssqa
+  model_tag: unilight/sheet:v0.1.0
+  cache_dir: exp/score_models/sheet
