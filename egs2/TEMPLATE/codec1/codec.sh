@@ -44,6 +44,24 @@ codec_inference_condition() {
     fi
     return 0
 }
+# VERSA releases accept either a boolean value or a standalone GPU flag.
+codec_scoring_gpu_options() {
+    scoring_gpu_args=()
+    if [ "$1" != true ]; then return 0; fi
+    if [ -z "${versa_gpu_takes_value:-}" ]; then
+        versa_gpu_takes_value=$("${python}" - <<'PYCODE'
+import contextlib
+import sys
+with contextlib.redirect_stdout(sys.stderr):
+    from versa.bin.scorer import get_parser
+    action = get_parser()._option_string_actions["--use_gpu"]
+print(str(action.nargs != 0).lower())
+PYCODE
+        ) || return 1
+    fi
+    scoring_gpu_args=(--use_gpu)
+    if [ "${versa_gpu_takes_value}" = true ]; then scoring_gpu_args+=(true); fi
+}
 # Select references explicitly: never score enhancement against noisy input.
 codec_scoring_condition() {
     reference_scp="$1/wav.scp"
@@ -54,7 +72,8 @@ codec_scoring_condition() {
         echo "Missing scoring reference: ${reference_scp}" >&2
         return 1
     fi
-    scoring_condition_args=(--use_gpu "$2")
+    codec_scoring_gpu_options "$2"
+    scoring_condition_args=(${scoring_gpu_args[@]+"${scoring_gpu_args[@]}"})
     if [ -f "$1/text" ]; then
         scoring_condition_args+=(--text "$1/text")
     fi
@@ -647,6 +666,8 @@ if ! "${skip_eval}"; then
     if [ ${stage} -le 7 ] && [ ${stop_stage} -ge 7 ]; then
         log "Stage 7: Scoring"
 
+        codec_scoring_gpu_options "${gpu_inference}"
+
         if ${gpu_inference}; then
             _cmd="${cuda_cmd}"
             _ngpu=1
@@ -698,7 +719,7 @@ if ! "${skip_eval}"; then
                     --gt "${_gt_wavscp}" \
                     --output_file "${_logdir}/result.JOB.txt" \
                     --score_config "${scoring_config}" \
-                    "${scoring_condition_args[@]}" ${scoring_args} || { cat $(grep -l -i error "${_logdir}"/codec_evaluate.*.log) ; exit 1; }
+                    ${scoring_condition_args[@]+"${scoring_condition_args[@]}"} ${scoring_args} || { cat $(grep -l -i error "${_logdir}"/codec_evaluate.*.log) ; exit 1; }
 
             # 4. Aggregate the results
             ${python} pyscripts/utils/aggregate_eval.py \

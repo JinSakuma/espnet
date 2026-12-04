@@ -5,6 +5,7 @@
 
 import argparse
 import subprocess
+import sys
 from contextlib import ExitStack
 from pathlib import Path
 from unittest.mock import patch
@@ -123,3 +124,42 @@ printf '%s %s\\n' "$inference_tag" "${condition_args% }"
         "base_6kbps_3iters --target_bandwidth 6 --target_iter 3",
         "base ",
     ]
+
+
+@pytest.mark.parametrize("flag_only", [False, True])
+@pytest.mark.parametrize("gpu", ["false", "true"])
+def test_scoring_gpu_options_support_both_versa_parsers(tmp_path, flag_only, gpu):
+    backend = tmp_path / "versa" / "bin"
+    backend.mkdir(parents=True)
+    (backend.parent / "__init__.py").write_text("")
+    (backend / "__init__.py").write_text("")
+    option = (
+        'action="store_true"'
+        if flag_only
+        else 'type=lambda value: value == "true", default=False'
+    )
+    (backend / "scorer.py").write_text(
+        "import argparse\n"
+        "def get_parser():\n"
+        "    parser = argparse.ArgumentParser()\n"
+        f'    parser.add_argument("--use_gpu", {option})\n'
+        "    return parser\n"
+    )
+    functions = PIPELINE.read_text().split("SECONDS=0", 1)[0]
+    script = functions + """
+python=$1
+export PYTHONPATH=$2
+codec_scoring_gpu_options "$3"
+"$python" - ${scoring_gpu_args[@]+"${scoring_gpu_args[@]}"} <<'PYCODE'
+from versa.bin.scorer import get_parser
+print(get_parser().parse_args().use_gpu)
+PYCODE
+"""
+    result = subprocess.run(
+        ["bash", "-c", script, "test", sys.executable, str(tmp_path), gpu],
+        text=True,
+        capture_output=True,
+        timeout=10,
+        check=True,
+    )
+    assert result.stdout.strip() == str(gpu == "true")

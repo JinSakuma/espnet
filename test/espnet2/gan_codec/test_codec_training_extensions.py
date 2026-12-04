@@ -233,6 +233,7 @@ def test_scoring_selects_clean_reference_and_forwards_text_gpu(tmp_path, enhance
     (tmp_path / "reference.scp").write_text("u clean.wav\n")
     (tmp_path / "text").write_text("u hello\n")
     command = (
+        "versa_gpu_takes_value=true\n"
         'codec_scoring_condition "$1" true "$2"\n'
         'printf "%s\\n" "$reference_scp" "${scoring_condition_args[@]}"\n'
     )
@@ -252,13 +253,13 @@ def test_scoring_requires_clean_reference_and_allows_no_text(tmp_path):
     (tmp_path / "wav.scp").write_text("u noisy.wav\n")
     command = (
         'codec_scoring_condition "$1" false "$2"\n'
-        'printf "%s\\n" "${scoring_condition_args[@]}"\n'
+        'printf "%s\\n" ${scoring_condition_args[@]+"${scoring_condition_args[@]}"}\n'
     )
     missing = pipeline_helper(command, str(tmp_path), "true")
     assert missing.returncode != 0 and "Missing scoring reference" in missing.stderr
     reconstruction = pipeline_helper(command, str(tmp_path), "false")
     assert reconstruction.returncode == 0
-    assert reconstruction.stdout.splitlines() == ["--use_gpu", "false"]
+    assert reconstruction.stdout.strip() == ""
 
 
 @pytest.mark.parametrize(
