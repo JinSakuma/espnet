@@ -1,73 +1,154 @@
-# Direct standard-SEANet SoundStream; based on conf/train.yaml.
-codec: wavervq_soundstream
+# LRAC architecture and training conditions, using the WaveRVQ LRAC codec.
+codec: wavervq_lrac
 codec_conf:
   sampling_rate: 24000
-  generator_params:
-    hidden_dim: 128
-    encdec_n_filters: 32
-    encdec_n_residual_layers: 1
-    encdec_ratios: [8, 5, 4, 2]
-    encdec_activation: ELU
-    encdec_activation_params:
+  apply_enhancement: false
+  encoder_params:
+    input_channels: 1
+    enable_output_layer: false
+    output_dimension: 320
+    n_filters: [8, 16, 32, 64, 128, 320]
+    strides: [2, 2, 3, 4, 5]
+    activation: ELU
+    activation_params:
       alpha: 1.0
-    encdec_norm: weight_norm
-    encdec_causal: false
-    encdec_lstm: 2
-    quantizer_codebook_dim: 128
+    norm: weight_norm
+    input_kernel_size: 7
+    input_layer_causal: true
+    downsampling_kernel_sizes: [4, 4, 6, 8, 10]
+    residual_kernel_sizes: [[[7, 3], [7, 3], [7, 3], [7, 3]], [[7, 3], [7, 3], [7, 3], [5, 3]], [[7, 3],
+        [7, 3], [7, 3]], [[7, 3], [7, 3], [7, 3]], [[7, 3], [7, 3], [7, 3]]]
+    residual_dilations: [[[3, 1], [9, 1], [27, 1], [81, 1]], [[3, 1], [9, 1], [27, 1], [81, 1]], [[3,
+          1], [9, 1], [27, 1]], [[3, 1], [9, 1], [27, 1]], [[3, 1], [9, 1], [27, 1]]]
+    residual_causality_modes: [[[true, true], [true, true], [true, true], [true, true]], [[true, true],
+        [true, true], [true, true], [true, true]], [[true, true], [true, true], [true, true]], [[false,
+          true], [false, true], [true, true]], [[true, false], [true, true], [true, true]]]
+    downsampling_causality_modes: [true, true, true, true, true]
+    pad_mode: constant
+    true_skip: true
+    compress: 1
+    lstm: 0
+  decoder_params:
+    output_dimension: 1
+    input_dimension: 320
+    enable_input_layer: false
+    n_filters: [320, 96, 48, 24, 12, 8]
+    strides: [5, 4, 3, 2, 2]
+    activation: ELU
+    activation_params:
+      alpha: 1.0
+    final_activation: Tanh
+    final_activation_params: null
+    norm: weight_norm
+    output_kernel_size: 21
+    output_layer_causal: true
+    upsampling_kernel_sizes: [5, 4, 3, 2, 2]
+    residual_kernel_sizes: [[[3, 1], [3, 1], [5, 1]], [[3, 1], [5, 1], [5, 1]], [[5, 1], [5, 1], [5, 1]],
+      [[3, 1], [5, 1], [5, 1]], [[5, 1], [5, 1], [5, 1]]]
+    residual_dilations: [[[5, 1], [5, 1], [25, 1]], [[4, 1], [5, 1], [25, 1]], [[3, 1], [5, 1], [25, 1]],
+      [[2, 1], [5, 1], [25, 1]], [[2, 1], [5, 1], [25, 1]]]
+    residual_causality_modes: [[[false, true], [false, true], [true, true]], [[true, true], [true, true],
+        [true, true]], [[true, true], [true, true], [true, true]], [[true, true], [true, true], [true,
+          true]], [[true, true], [true, true], [true, true]]]
+    upsampling_causality_modes: [true, true, true, true, true]
+    pad_mode: constant
+    true_skip: true
+    compress: 1
+    lstm: 0
+    trim_right_ratio: 1
+  quantizer_params:
+    quantizer_codebook_dim: 24
     quantizer_n_q: 3
     quantizer_n_iter: 2
     quantizer_bins: 1024
+    quantizer_decay: 0.99
     quantizer_kmeans_init: true
     quantizer_kmeans_iters: 50
-    quantizer_target_bandwidth: [-1]
+    quantizer_threshold_ema_dead_code: 2
+    quantizer_target_bandwidth: [3]
     param_share: true
+  discriminator_params:
+    msstft_discriminator_params:
+      filters: 16
+      in_channels: 1
+      out_channels: 1
+      sep_channels: false
+      norm: weight_norm
+      n_ffts: [128, 256, 512, 1024, 2048]
+      hop_lengths: [32, 64, 128, 256, 512]
+      win_lengths: [128, 256, 512, 1024, 2048]
+      activation: LeakyReLU
+      activation_params:
+        negative_slope: 0.1
+  generator_adv_loss_params:
+    average_by_discriminators: true
+    loss_type: hinge
+  discriminator_adv_loss_params:
+    average_by_discriminators: true
+    loss_type: hinge
+  use_feat_match_loss: true
+  feat_match_loss_params:
+    average_by_discriminators: true
+    average_by_layers: false
+    include_final_outputs: true
   use_dual_decoder: false
   use_mel_loss: true
   mel_loss_params:
     range_start: 6
     range_end: 11
+    window: hann
     n_mels: [10, 20, 40, 80, 160]
+    fmin: 0
+    fmax: null
     log_base: null
-  lambda_quantization: 0.25
-  lambda_commit: 1.0
-  lambda_reconstruct: 1.0
+  lambda_quantization: 0.0
+  lambda_commit: 10.0
+  lambda_reconstruct: 0
   lambda_adv: 1.0
-  lambda_mel: 45.0
+  lambda_mel: 5.0
   lambda_feat_match: 2.0
   cache_generator_outputs: true
-  apply_enhancement: false
-optim: adam
+  use_loss_balancer: false
+optim: radam
 optim_conf:
-  lr: 0.0002
-  betas: [0.5, 0.9]
-optim2: adam
-optim2_conf:
-  lr: 0.0002
-  betas: [0.5, 0.9]
+  lr: 0.0003
+  betas: [0.9, 0.999]
+  eps: 1.0e-09
+  weight_decay: 0.0
 scheduler: exponentiallr
 scheduler_conf:
-  gamma: 0.999875
+  gamma: 0.998
+optim2: radam
+optim2_conf:
+  lr: 0.0003
+  betas: [0.9, 0.999]
+  eps: 1.0e-09
+  weight_decay: 0.0
 scheduler2: exponentiallr
 scheduler2_conf:
-  gamma: 0.999875
+  gamma: 0.998
 generator_first: true
-num_iters_per_epoch: 1000
-max_epoch: 200
-batch_size: 8
+skip_discriminator_prob: 0
+num_iters_per_epoch: 10000
+max_epoch: 500
+accum_grad: 1
+batch_size: 64
 batch_type: unsorted
 iterator_type: chunk
-chunk_length: 24000
-num_cache_chunks: 64
+chunk_length: 62400
+num_cache_chunks: 32000
+grad_clip: -1
+grad_noise: false
+sort_in_batch: descending
+sort_batch: descending
 num_workers: 2
 use_amp: false
-grad_clip: -1
 log_interval: 50
 keep_nbest_models: 5
 num_att_plot: 0
 seed: 777
 patience: null
 unused_parameters: true
-best_model_criterion:
-- [valid, mel_loss, min]
-- [train, mel_loss, min]
-- [train, total_count, max]
+best_model_criterion: [[valid, mel_loss, min], [train, mel_loss, min], [train, total_count, max]]
+cudnn_deterministic: false
+cudnn_benchmark: true

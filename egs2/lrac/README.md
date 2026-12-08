@@ -5,6 +5,7 @@ accepted to SLT 2026, using the ESPnet2 neural audio codec framework.
 It includes SoundStream-, EnCodec-, and DAC-based variants, with training
 configurations for audio reconstruction and speech enhancement on
 LRAC Challenge 2025 Track 2 data.
+The recipe below uses the configurable LRAC architecture (`wavervq_lrac`).
 
 
 ## Prepare data
@@ -40,14 +41,17 @@ at stage 2.
 
 ## Train and infer
 
-The following example trains the SoundStream-based WaveRVQ reconstruction
-model with two waveform-residual iterations and three quantizers per iteration.
+The following example trains WaveRVQ with the configurable LRAC encoder/decoder
+and the EnCodec discriminator, using two waveform-residual iterations and three
+quantizers per iteration. The `soundstream/` directory and filename are retained
+for experiment compatibility; the selected codec is `wavervq_lrac`.
 It uses four GPUs for training and one GPU for inference and GPU-compatible
 scoring metrics.
 
 Set up an ESPnet training environment and install VERSA for scoring.
-Run the following command from `egs2/lrac/track2` after completing
-data preparation and statistics collection (stages 2–4):
+Prepare the external data as described above, then run the following command
+from `egs2/lrac/track2`. It includes formatting and statistics collection
+(stages 2–4) before training.
 
 ```sh
 bash ./codec.sh \
@@ -78,8 +82,10 @@ reconstructed waveforms without saving tokens.
 `--target_iters "2"` selects two waveform-residual iterations, and
 `--target_bandwidths "-1"` uses all three quantizers in each iteration.
 This configuration has six streams and a nominal total bitrate of
-4.5 kb/s at 24 kHz. Enhancement is disabled, so noise/RIR manifests and
-separate clean-reference manifests are not required.
+6 kb/s at 24 kHz (frame shift 240, 1024 bins). The architecture, hinge
+adversarial loss, loss weights and RAdam optimization match the LRAC
+configuration. This reconstruction configuration does not require
+noise/RIR manifests or separate clean-reference manifests.
 
 To run inference and scoring with an existing checkpoint, use the same
 command with `--stage 6`. To run scoring only, use `--stage 7`.
